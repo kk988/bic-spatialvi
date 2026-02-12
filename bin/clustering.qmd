@@ -49,6 +49,8 @@ adata = to_legacy_anndata(
     include_images=True
 )
 
+adata.layers['prenormalization'] = adata.X.copy()
+
 print("Content of the SpatialData table object:")
 print(adata)
 ```
