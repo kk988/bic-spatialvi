@@ -32,6 +32,11 @@ warnings.filterwarnings('ignore')
 
 def get_args():
     """Get arguments from the command line"""
+    """ 
+    To manually set this do this:
+cmd="--sc_h5ad_file /data1/core001/work/bic/kazmierk/spatial/Proj_17259/orig_cell2location/scData/7b34508e-c302-489a-bba8-9e963e350daf.h5ad --raw_key raw.X --batch_key sample_id --cell_type_key cell_type --model_name default_test2".split()
+    args= parser.parse_args(cmd)
+    """
     parser = argparse.ArgumentParser(description="Train the sc data for cell2location and save it as a model")
     parser.add_argument("--sc_h5ad_file", type=str, help="The sc h5ad file to train the model on")
     parser.add_argument("--raw_key", type=str, help="The key of the raw count matrix in the sc h5ad file", default="X")
@@ -47,12 +52,10 @@ def get_args():
 def load_sc_data(sc_h5ad_file, raw_key, gene_symbol_key):
     """Load the sc data from the h5ad file"""
     adata = sc.read_h5ad(sc_h5ad_file)
-
     if gene_symbol_key == 'index':
         adata.var['SYMBOL'] = adata.var.index
     else:
         adata.var['SYMBOL'] = adata.var[gene_symbol_key]
-
     if raw_key != 'X':
         if raw_key in adata.layers.keys():
             adata.X = adata.layers[raw_key]
@@ -61,7 +64,6 @@ def load_sc_data(sc_h5ad_file, raw_key, gene_symbol_key):
             del adata.raw
         else:   
             raise ValueError(f"Raw key {raw_key} not found in adata.layers")
-
     return adata
 
 def filter_sc_data(adata_sc, cell_count, cell_pct_2, nonz_mean):
@@ -83,6 +85,7 @@ def generate_posterior(mod, adata_sc):
     # I have to do some funny stuff to save them both.
     plt.ioff()
     mod.plot_QC()
+    print("plot is interactive: ", plt.isinteractive())
     figs = plt.get_fignums()
     fig, axes = plt.subplots(1, len(figs), figsize=(10, 5))
     for i, tmp_fig in enumerate(figs):
@@ -108,9 +111,12 @@ if __name__ == "__main__":
 
     adata_sc = load_sc_data(args.sc_h5ad_file, args.raw_key, args.gene_symbol_key)
     adata_sc = filter_sc_data(adata_sc, args.cell_count, args.cell_pct_2, args.nonz_mean)
+    fig = plt.gcf()
+    fig.savefig(f"{args.model_name}_filtered_sc_data.png", dpi=300, bbox_inches='tight')
+    fig.clf()
 
     mod = train_model(adata_sc, args.batch_key, args.cell_type_key)
-    fig.clf()
+    plt.figure()
     mod.plot_history()
     fig = plt.gcf()
     fig.savefig(f"{args.model_name}_ELBO_loss_in_training.png", dpi=300, bbox_inches='tight')
