@@ -1,7 +1,6 @@
 #! /usr/bin/env python
 
 import argparse
-from bin.cell2location_run_model import adata_vis
 import scanpy as sc
 import numpy as np
 import matplotlib.pyplot as plt
@@ -15,12 +14,192 @@ import gc
 
 def get_args():
     parser = argparse.ArgumentParser(description="Generate cell type figures for cell2location")
-    parser.add_argument("--model_name", type=str, help="The name of the model")
+    parser.add_argument("--h5ad_file", type=str, help="Output of cell2location run_model.py")
     parser.add_argument("--sample_name", type=str, help="The name of the sample")
     return parser.parse_args()
 
-def main():
-    args = get_args()
-    adata_vis = sc.read_h5ad(f"{args.model_name}_{args.sample_name}_adata.h5ad")
+def celltype_plots(slide, sample_name):
+    # plot in spatial coordinates
+    with mpl.rc_context({'figure.figsize': [4.5, 5]}):
+        sc.pl.spatial(
+            slide,
+            cmap='Blues',
+            #cmap='magma',
+            color=[
+                # ---- B cells / plasma cells ----
+                'naive B cell',
+                'unswitched memory B cell',
+                'class switched memory B cell',
+                'IgG plasma cell',
+                'IgA plasma cell',
+                # ---- T cells ----
+                'T cell',
+                'CD4-positive helper T cell',
+                'CD4-positive, alpha-beta T cell',
+                'activated CD4-positive, alpha-beta T cell',
+                'effector memory CD4-positive, alpha-beta T cell',
+                'regulatory T cell',
+                'gamma-delta T cell',
+                'activated CD8-positive, alpha-beta T cell',
+                'CD8-positive, alpha-beta memory T cell',
+                'effector memory CD8-positive, alpha-beta T cell',
+                # ---- NK / NKT ----
+                'natural killer cell',
+                'mature NK T cell',
+                # ---- Myeloid lineage ----
+                'myeloid cell',
+                'classical monocyte',
+                'non-classical monocyte',
+                'macrophage',
+                'inflammatory macrophage',
+                'alternatively activated macrophage',
+                'neutrophil',
+                # ---- Dendritic cells ----
+                'myeloid dendritic cell',
+                'plasmacytoid dendritic cell',
+                'conventional dendritic cell',
+                # ---- Other immune ----
+                'mast cell',
+                'lymphocyte',
+            ],
+            ncols=4,
+            size=1.3,
+            img_key='hires',
+            alpha=0.5,
+            vmin=0,
+            vmax='p99.2'
+        )
+        fig = plt.gcf()
+        fig.savefig(f"{sample_name}_spatial_immune_plots.png", dpi=300, bbox_inches='tight')
+        fig.clf()
 
-    
+def multiple_celltypes_plot(slide, sample_name):
+    # Now we use cell2location plotter that allows showing multiple cell types in one panel
+    from cell2location.plt import plot_spatial
+    # select up to 6 clusters
+    clust_labels = ['unswitched memory B cell','T cell', 'natural killer cell', 'myeloid cell', 'macrophage', 'conventional dendritic cell']
+    clust_col = ['' + str(i) for i in clust_labels] # in case column names differ from labels
+    with mpl.rc_context({'figure.figsize': (15, 15)}):
+        fig = plot_spatial(
+            adata=slide,
+            # labels to show on a plot
+            color=clust_col, labels=clust_labels,
+            show_img=True,
+            # 'fast' (white background) or 'dark_background'
+            style='fast',
+            # limit color scale at 99.2% quantile of cell abundance
+            max_color_quantile=0.992,
+            # size of locations (adjust depending on figure size)
+            circle_diameter=6,
+            colorbar_position='right'
+        )
+        fig = plt.gcf()
+        fig.savefig(f"{sample_name}_spatial_immune_plots_multi.png", dpi=300, bbox_inches='tight')
+        fig.clf()
+
+def cluster_and_plot_umap(adata_vis, sample_name):
+    # compute KNN using the cell2location output stored in adata.obsm
+    sc.pp.neighbors(adata_vis, use_rep='q05_cell_abundance_w_sf',
+                    n_neighbors = 15)
+
+    # Cluster spots into regions using scanpy
+    sc.tl.leiden(adata_vis, resolution=1.1)
+
+    # add region as categorical variable
+    adata_vis.obs["region_cluster"] = adata_vis.obs["leiden"].astype("category")
+
+    # compute UMAP using KNN graph based on the cell2location output
+    sc.tl.umap(adata_vis, min_dist = 0.3, spread = 1)
+
+    # show regions in UMAP coordinates
+    with mpl.rc_context({'axes.facecolor':  'white',
+                        'figure.figsize': [8, 8]}):
+        sc.pl.umap(adata_vis, color=['region_cluster'], size=20,
+                    ncols = 2, legend_loc='on data',
+                    legend_fontsize=16)
+        fig = plt.gcf()
+        fig.savefig(f"{sample_name}_umap_region_cluster.png", dpi=300, bbox_inches='tight')
+        fig.clf()
+        sc.pl.umap(adata_vis, color=['sample'], size=20,
+                color_map = 'RdPu', ncols = 2,
+                legend_fontsize=16)
+        fig = plt.gcf()
+        fig.savefig(f"{sample_name}_umap_sample.png", dpi=300, bbox_inches='tight')
+        fig.clf()
+
+    """ 
+    # THIS IS JUST AN EXAMPLE ON HOW TO SET THE COLORS
+    cmap = ["darkorange", "gold", "lawngreen", "lightseagreen"]
+    with mpl.rc_context({'axes.facecolor':  'white',
+                        'figure.figsize': [8, 8]}):
+        sc.pl.umap(adata_vis, color=['region_cluster'], size=20,
+                ncols = 2, legend_loc='on data', palette=cmap,
+                legend_fontsize=16)
+    """
+
+    # plot in spatial coordinates
+    with mpl.rc_context({'axes.facecolor':  'black',
+                        'figure.figsize': [4.5, 5]}):
+        sc.pl.spatial(adata_vis, color=['region_cluster'],
+                    size=1.3, img_key='hires', alpha=0.5)
+        fig = plt.gcf()
+        fig.savefig(f"{sample_name}_spatial_region_cluster.png", dpi=300, bbox_inches='tight')
+        fig.clf()
+
+    return adata_vis
+
+def run_colocation(adata_vis, sample_name):
+    from cell2location import run_colocation
+    res_dict, adata_vis = run_colocation(
+        adata_vis,
+        model_name='CoLocatedGroupsSklearnNMF',
+        train_args={
+        'n_fact': np.arange(8, 20), # IMPORTANT: use a wider range of the number of factors (5-30)
+        'sample_name_col': 'sample', # columns in adata_vis.obs that identifies sample
+        'n_restarts': 3 # number of training restarts
+        },
+        # the hyperparameters of NMF can be also adjusted:
+        model_kwargs={'alpha': 0.01, 'init': 'random', "nmf_kwd_args": {"tol": 0.000001}},
+        export_args={'path': 'CoLocatedComb/'}
+    ) 
+
+    return adata_vis
+
+
+if __name__ == "__main__":
+    args = get_args()
+    adata_vis = sc.read_h5ad(args.h5ad_file)
+
+    # add 5% quantile, representing confident cell abundance, 'at least this amount is present',
+    # to adata.obs with nice names for plotting
+    adata_vis.obs[adata_vis.uns['mod']['factor_names']] = adata_vis.obsm['q05_cell_abundance_w_sf']
+
+    # select one slide
+    from cell2location.utils import select_slide
+    slide = select_slide(adata_vis, args.sample_name)
+
+    celltype_plots(slide, args.sample_name)
+    multiple_celltypes_plot(slide, args.sample_name)
+    adata_vis = cluster_and_plot_umap(adata_vis, args.sample_name)
+
+    adata_vis = run_colocation(adata_vis, args.sample_name)
+
+
+
+
+
+
+
+
+
+"""
+sbatch -J "train_breast_cell2location" -p bic_devs --nodes=1 -n 8 --mem=75G --time=72:00:00 \
+--wrap="singularity exec -B /data1 \
+/data1/core001/work/bic/kazmierk/spatial/Proj_17259/cell2location/cell2location-v0.06-alpha.sif \
+python /data1/core001/work/bic/kazmierk/git/bic-spatialvi/bin/cell2location.py"
+
+
+ /usersoftware/core001/common/bic/internal/.singularity/cache/community.wave.seqera.io-library-harmonypy_scanorama_gcc_gxx_pruned-95f731fde0b9ddef.img
+"""
+
+
